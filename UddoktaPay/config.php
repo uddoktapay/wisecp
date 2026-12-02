@@ -12,6 +12,7 @@ return [
     'settings' => [
         'api_key'              => '',
         'api_url'              => 'https://sandbox.uddoktapay.com',
+        'pay_label'            => '',
         'commission_rate'      => 0,
         'force_convert_to'     => 0,
         'min_amount'           => 0,

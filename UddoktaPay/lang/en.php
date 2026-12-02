@@ -6,6 +6,8 @@ return [
     'api-key-desc'       => 'Found in your UddoktaPay panel under Brand Settings.',
     'api-url'            => 'API URL',
     'api-url-desc'       => 'Your UddoktaPay panel address, for example https://pay.yourdomain.com',
+    'pay-label'          => 'Pay Button Label',
+    'pay-label-desc'     => 'Text on the checkout pay button, for example "Pay with bKash / Nagad / Rocket". Leave empty for the default.',
     'pay-button'         => 'Pay with UddoktaPay',
     'error-create'       => 'Unable to start the payment. Please try again.',
     'error-verification' => 'The payment could not be verified.',

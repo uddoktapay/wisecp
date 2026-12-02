@@ -20,6 +20,13 @@ class UddoktaPay extends PaymentGatewayModule
                 'value'       => $settings['api_url'] ?? '',
                 'placeholder' => 'https://sandbox.uddoktapay.com',
             ],
+            'pay_label' => [
+                'name'        => $this->lang['pay-label'] ?? 'Pay Button Label',
+                'description' => $this->lang['pay-label-desc'] ?? '',
+                'type'        => 'text',
+                'value'       => $settings['pay_label'] ?? '',
+                'placeholder' => 'Pay with bKash / Nagad / Rocket',
+            ],
         ];
     }
 
@@ -50,7 +57,8 @@ class UddoktaPay extends PaymentGatewayModule
             return '<div class="alert alert-danger">' . htmlspecialchars($reason, ENT_QUOTES) . '</div>';
         }
 
-        $label  = htmlspecialchars((string) ($this->lang['pay-button'] ?? 'Pay with UddoktaPay'), ENT_QUOTES);
+        $custom_label = trim((string) ($this->config['settings']['pay_label'] ?? ''));
+        $label        = htmlspecialchars($custom_label !== '' ? $custom_label : (string) ($this->lang['pay-button'] ?? 'Pay with UddoktaPay'), ENT_QUOTES);
         $amount = htmlspecialchars(Money::formatter_symbol((float) ($params['amount'] ?? 0), (int) ($params['currency_id'] ?? 0)), ENT_QUOTES);
         $target = htmlspecialchars($payment_url, ENT_QUOTES);
 

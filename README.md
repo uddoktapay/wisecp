@@ -20,6 +20,7 @@ UddoktaPay payment gateway module for [WISECP](https://www.wisecp.com) v5.
 2. In the WISECP admin area, open **Settings → Payment Methods → UddoktaPay**, enable it and fill in:
    - **API Key**: from your UddoktaPay panel (Brand Settings).
    - **API URL**: your UddoktaPay panel address, for example `https://pay.yourdomain.com`.
+   - **Pay Button Label** (optional): the checkout button text, for example `Pay with bKash / Nagad / Rocket`. Leave it empty for the default "Pay with UddoktaPay".
 
    The invoice amount is sent in its own currency, along with the client's phone number.
 
