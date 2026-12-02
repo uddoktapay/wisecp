@@ -1,265 +1,182 @@
 <?php
-class UddoktaPay
+
+class UddoktaPay extends PaymentGatewayModule
 {
-    public $checkout_id, $checkout;
-    public $name, $commission = true;
-    public $config = [], $lang = [], $page_type = "in-page", $callback_type = "server-sided";
-    public $payform = false;
+    private const SETTLEMENT_CURRENCY = 'BDT';
 
-    function __construct()
+    public function config_fields(): array
     {
-        $this->config     = Modules::Config("Payment", __CLASS__);
-        $this->lang       = Modules::Lang("Payment", __CLASS__);
-        $this->name       = __CLASS__;
-        $this->payform   = __DIR__ . DS . "pages" . DS . "payform";
-    }
+        $settings = $this->config['settings'] ?? [];
 
-    public function get_auth_token()
-    {
-        $syskey = Config::get("crypt/system");
-        $token  = md5(Crypt::encode("UddoktaPay-Auth-Token=" . $syskey, $syskey));
-        return $token;
-    }
-
-    public function set_checkout($checkout)
-    {
-        $this->checkout_id = $checkout["id"];
-        $this->checkout    = $checkout;
-    }
-
-
-    public function cid_convert_code($id = 0)
-    {
-        Helper::Load("Money");
-        $currency   = Money::Currency($id);
-        if ($currency) return $currency["code"];
-        return false;
-    }
-
-    public function get_ip()
-    {
-        if (isset($_SERVER["HTTP_CLIENT_IP"])) {
-            $ip = $_SERVER["HTTP_CLIENT_IP"];
-        } elseif (isset($_SERVER["HTTP_X_FORWARDED_FOR"])) {
-            $ip = $_SERVER["HTTP_X_FORWARDED_FOR"];
-        } else {
-            $ip = $_SERVER["REMOTE_ADDR"];
-        }
-        return $ip;
-    }
-
-    public function get_fields($successful = '', $failed = '')
-    {
-
-        $checkout_data          = $this->checkout["data"];
-        $user_data              = $checkout_data["user_data"];
-        $callback_url           = Controllers::$init->CRLink("payment", ['UddoktaPay', $this->get_auth_token(), 'callback']);
-
-        $amount = number_format($checkout_data["total"], 2, '.', '');
-        $currency = $this->cid_convert_code($checkout_data["currency"]);
-        $usd_exchange_rate = !empty($this->config["settings"]["usd_exchange_rate"]) ?  $this->config["settings"]["usd_exchange_rate"] : '1';
-
-        if ($currency != 'BDT') {
-            $amount = $amount * $usd_exchange_rate;
-        }
-
-        $first_name = !empty($user_data["name"]) ? $user_data["name"] : 'John';
-        $last_name = !empty($user_data["surname"]) ? $user_data["surname"] : 'Doe';
-        $email = !empty($user_data["email"]) ? $user_data["email"] : 'test@gmail.com';
-        $invoice = $this->checkout_id;
-
-        $fields                 = [
-            'full_name'     => $first_name . ' ' . $last_name,
-            'email'         => $email,
-            'amount'        => $amount,
-            'metadata'      => [
-                'invoice'    => $invoice
+        return [
+            'api_key'       => [
+                'name'        => $this->lang['api-key'] ?? 'API Key',
+                'description' => $this->lang['api-key-desc'] ?? '',
+                'type'        => 'password',
+                'value'       => $settings['api_key'] ?? '',
             ],
-            'redirect_url'  => $successful,
-            'cancel_url'    => $failed,
-            'webhook_url'   => $callback_url
+            'api_url'       => [
+                'name'        => $this->lang['api-url'] ?? 'API URL',
+                'description' => $this->lang['api-url-desc'] ?? '',
+                'type'        => 'text',
+                'value'       => $settings['api_url'] ?? '',
+                'placeholder' => 'https://sandbox.uddoktapay.com',
+            ],
+            'exchange_rate' => [
+                'name'        => $this->lang['exchange-rate'] ?? 'Exchange Rate',
+                'description' => $this->lang['exchange-rate-desc'] ?? '',
+                'type'        => 'text',
+                'value'       => $settings['exchange_rate'] ?? '1',
+                'placeholder' => '120',
+            ],
         ];
-
-        $data = $this->up_create_payment($fields);
-        return $data;
     }
 
-
-    public function up_create_payment($data = [])
+    public function area($params = []): string
     {
-        if (empty($data)) {
-            return [
-                'status'    => false,
-                'message'   => 'Data can\'t be empty.'
-            ];
+        $checkout_id = (int) ($params['checkout_id'] ?? $this->checkout_id);
+        $client      = (object) ($params['clientInfo'] ?? []);
+        $return_url  = LinkGenerator::wQS($this->links['callback'], ['custom_id' => $checkout_id]);
+
+        $charge = $this->responseFrom('checkout-v2', [
+            'full_name'    => trim(($client->name ?? '') . ' ' . ($client->surname ?? '')),
+            'email'        => $client->email ?? '',
+            'amount'       => $this->amountInBdt((float) ($params['amount'] ?? 0), (string) ($params['currency'] ?? '')),
+            'metadata'     => ['checkout_id' => $checkout_id],
+            'redirect_url' => $return_url,
+            'return_type'  => 'GET',
+            'cancel_url'   => $this->links['failed'] ?? $return_url,
+            'webhook_url'  => $return_url,
+        ]);
+
+        $payment_url = (string) ($charge['payment_url'] ?? '');
+
+        if ($payment_url === '') {
+            $reason = (string) ($charge['message'] ?? ($this->lang['error-create'] ?? 'Unable to start the payment.'));
+
+            return '<div class="alert alert-danger">' . htmlspecialchars($reason, ENT_QUOTES) . '</div>';
         }
 
-        $host = parse_url($this->config["settings"]["api_url"],  PHP_URL_HOST);
-        $api_url = "https://{$host}/api/checkout";
+        $label  = htmlspecialchars((string) ($this->lang['pay-button'] ?? 'Pay with UddoktaPay'), ENT_QUOTES);
+        $amount = htmlspecialchars(Money::formatter_symbol((float) ($params['amount'] ?? 0), (int) ($params['currency_id'] ?? 0)), ENT_QUOTES);
+        $target = htmlspecialchars($payment_url, ENT_QUOTES);
 
-        // Setup request to send json via POST.
-        $headers = [];
-        $headers[] = "Content-Type: application/json";
-        $headers[] = "RT-UDDOKTAPAY-API-KEY:" . $this->config["settings"]["api_key"];
-
-        // Contact UuddoktaPay Gateway and get URL data
-        $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, $api_url);
-        curl_setopt($ch, CURLOPT_POST, 1);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-
-        $response = curl_exec($ch);
-        curl_close($ch);
-        $result = json_decode($response, true);
-        return $result;
+        return '<div class="d-grid">'
+            . '<span class="price-chip num-tabular mb-2">' . $amount . '</span>'
+            . '<a class="btn btn-primary btn-lg" href="' . $target . '">' . $label . '</a>'
+            . '</div>';
     }
 
-
-    public function execute_payment()
+    public function callback(): array
     {
-        $headerApi = isset($_SERVER['HTTP_RT_UDDOKTAPAY_API_KEY']) ? $_SERVER['HTTP_RT_UDDOKTAPAY_API_KEY'] : null;
+        $webhook_key = (string) ($_SERVER['HTTP_RT_UDDOKTAPAY_API_KEY'] ?? '');
+        $is_webhook  = $webhook_key !== '';
 
-        if ($headerApi == null) {
+        $result = $this->resultFor($is_webhook, $webhook_key);
+
+        if (!$is_webhook) {
+            return $result;
+        }
+
+        return $result + ['callback_message' => $result['status'] === 'successful' ? 'OK' : 'FAILED'];
+    }
+
+    private function resultFor(bool $is_webhook, string $webhook_key): array
+    {
+        if ($is_webhook && !hash_equals($this->apiKey(), $webhook_key)) {
+            return ['status' => 'error', 'message' => $this->lang['error-verification'] ?? 'Unauthorized request.'];
+        }
+
+        $invoice_id = $is_webhook
+            ? (string) (json_decode((string) file_get_contents('php://input'), true)['invoice_id'] ?? '')
+            : (string) Filter::init('REQUEST/invoice_id', 'hclear');
+
+        if ($invoice_id === '') {
+            return ['status' => 'error', 'message' => $this->lang['error-verification'] ?? 'Missing invoice id.'];
+        }
+
+        $payment     = $this->responseFrom('verify-payment', ['invoice_id' => $invoice_id]);
+        $checkout_id = (int) ($payment['metadata']['checkout_id'] ?? 0);
+        $checkout    = $checkout_id ? $this->get_checkout($checkout_id) : false;
+
+        if (!$checkout) {
+            return ['status' => 'error', 'message' => 'checkout-not-found'];
+        }
+
+        $this->set_checkout($checkout);
+
+        $status = (string) ($payment['status'] ?? '');
+
+        if ($status === 'PENDING') {
+            return ['status' => 'pending', 'checkout_id' => $checkout_id, 'message' => ['Transaction ID' => $invoice_id]];
+        }
+
+        if ($status !== 'COMPLETED') {
             return [
-                'status'    => false,
-                'message'   => 'Invalid API Key.'
+                'status'      => 'error',
+                'checkout_id' => $checkout_id,
+                'message'     => (string) ($payment['message'] ?? ($this->lang['error-declined'] ?? 'Payment was not completed.')),
             ];
         }
 
-        $apiKey = trim($this->config["settings"]["api_key"]);
+        $expected = $this->amountInBdt($this->checkout_total(), (string) $this->cid_convert_code($this->checkout_currency()));
 
-        if ($headerApi != $apiKey) {
-            return [
-                'status'    => false,
-                'message'   => 'Unauthorized Action.'
-            ];
-        }
-
-        $response = strip_tags(trim(file_get_contents('php://input')));
-
-        if (!empty($response)) {
-            // Decode response data
-            $data = json_decode($response, true);
-
-            if (is_array($data)) {
-                return $data;
-            }
+        if ((float) ($payment['amount'] ?? 0) + 0.01 < $expected) {
+            return ['status' => 'error', 'checkout_id' => $checkout_id, 'message' => $this->lang['error-amount'] ?? 'Paid amount does not match.'];
         }
 
         return [
-            'status'    => false,
-            'message'   => 'Invalid response from UddoktaPay API.'
+            'status'      => 'successful',
+            'checkout_id' => $checkout_id,
+            'message'     => array_filter([
+                'Transaction ID' => (string) ($payment['transaction_id'] ?? $invoice_id),
+                'Invoice ID'     => $invoice_id,
+                'Payment Method' => (string) ($payment['payment_method'] ?? ''),
+                'Sender Number'  => (string) ($payment['sender_number'] ?? ''),
+            ]),
         ];
     }
 
-    public function up_execute_payment()
+    private function amountInBdt(float $amount, string $currency): float
     {
-        $data = $this->execute_payment();
-        if (isset($data) && $data['status'] == 'COMPLETED') {
-            $invoice_id = $data['invoice_id'];
-            if (!isset($invoice_id)) {
-                return [
-                    'status'    => false,
-                    'message'   => 'Invalid Response.'
-                ];
-            }
-
-            // Generate API URL
-            $host = parse_url($this->config["settings"]["api_url"],  PHP_URL_HOST);
-            $verifyUrl = "https://{$host}/api/verify-payment";
-
-            // Set data
-            $data = [
-                'invoice_id'    => $invoice_id
-            ];
-
-            // Setup request to send json via POST.
-            $headers = [];
-            $headers[] = "Content-Type: application/json";
-            $headers[] = "RT-UDDOKTAPAY-API-KEY:" . $this->config["settings"]["api_key"];
-
-            // Contact UuddoktaPay Gateway and get URL data
-            $ch = curl_init();
-            curl_setopt($ch, CURLOPT_URL, $verifyUrl);
-            curl_setopt($ch, CURLOPT_POST, 1);
-            curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($data));
-            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-            $response = curl_exec($ch);
-            curl_close($ch);
-            $result = json_decode($response, true);
-
-            if (is_array($result)) {
-                return $result;
-            }
+        if (strtoupper($currency) === self::SETTLEMENT_CURRENCY) {
+            return round($amount, 2);
         }
-        return [
-            'status'    => false,
-            'message'   => 'Invalid response from UddoktaPay API.'
-        ];
+
+        return round($amount * (float) ($this->config['settings']['exchange_rate'] ?? 1), 2);
     }
 
-    public function payment_result()
+    private function apiKey(): string
     {
-        $data = $this->up_execute_payment();
+        return trim((string) ($this->config['settings']['api_key'] ?? ''));
+    }
 
-        if ($data['status'] == 'COMPLETED') {
-            $checkout_id        = $data['metadata']['invoice'];
-            $checkout           = Basket::get_checkout($checkout_id);
+    private function responseFrom(string $endpoint, array $payload): array
+    {
+        $base_url = preg_replace('#/api(/.*)?$#', '', rtrim(trim((string) ($this->config['settings']['api_url'] ?? '')), '/'));
 
-            if (!$checkout)
-                return [
-                    'status' => "ERROR",
-                    'status_msg' => Bootstrap::$lang->get("errors/error6", Config::get("general/local")),
-                    'return_msg' => "IPN Error: " . Bootstrap::$lang->get("errors/error6", Config::get("general/local")),
-                ];
+        $request = curl_init($base_url . '/api/' . $endpoint);
+        curl_setopt_array($request, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => json_encode($payload),
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 30,
+            CURLOPT_HTTPHEADER     => [
+                'Accept: application/json',
+                'Content-Type: application/json',
+                'RT-UDDOKTAPAY-API-KEY: ' . $this->apiKey(),
+            ],
+        ]);
 
-            $this->set_checkout($checkout);
+        $response = curl_exec($request);
+        $error    = curl_error($request);
 
-            $txn_id         = $data['transaction_id'];
-
-            $invoice = Invoices::search_pmethod_msg('"txn_id":"' . $txn_id . '"');
-
-            if ($invoice) {
-                $checkout["data"]["invoice_id"] = $invoice;
-                $invoice = Invoices::get($invoice);
-            }
-
-            if ($invoice && $invoice["status"] == "paid") {
-                Basket::set_checkout($checkout["id"], ['status' => "paid"]);
-                return [
-                    'status' => "SUCCESS",
-                    'return_msg' => "OK",
-                ];
-            }
-
-
-            Basket::set_checkout($checkout["id"], ['status' => "paid"]);
-            if ($invoice) {
-                Invoices::paid($checkout, "SUCCESS", $invoice["pmethod_msg"]);
-                return [
-                    'status' => "SUCCESS",
-                    'return_msg' => "OK",
-                ];
-            } else {
-                return [
-                    'status' => "SUCCESS",
-                    'checkout'    => $checkout,
-                    'status_msg' => Utility::jencode([
-                        'txn_id' => $txn_id
-                    ]),
-                    'return_msg' => "OK",
-                ];
-            }
+        if ($response === false) {
+            return ['status' => false, 'message' => $error];
         }
 
-        return [
-            'status' => "PENDING",
-            'return_msg' => "Pending",
-        ];
+        $decoded = json_decode((string) $response, true);
+
+        return is_array($decoded) ? $decoded : ['status' => false, 'message' => 'Invalid response from UddoktaPay.'];
     }
 }
