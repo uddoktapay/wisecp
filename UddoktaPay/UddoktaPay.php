@@ -2,8 +2,6 @@
 
 class UddoktaPay extends PaymentGatewayModule
 {
-    private const SETTLEMENT_CURRENCY = 'BDT';
-
     public function config_fields(): array
     {
         $settings = $this->config['settings'] ?? [];
@@ -22,13 +20,6 @@ class UddoktaPay extends PaymentGatewayModule
                 'value'       => $settings['api_url'] ?? '',
                 'placeholder' => 'https://sandbox.uddoktapay.com',
             ],
-            'exchange_rate' => [
-                'name'        => $this->lang['exchange-rate'] ?? 'Exchange Rate',
-                'description' => $this->lang['exchange-rate-desc'] ?? '',
-                'type'        => 'text',
-                'value'       => $settings['exchange_rate'] ?? '1',
-                'placeholder' => '120',
-            ],
         ];
     }
 
@@ -41,7 +32,9 @@ class UddoktaPay extends PaymentGatewayModule
         $charge = $this->responseFrom('checkout-v2', [
             'full_name'    => trim(($client->name ?? '') . ' ' . ($client->surname ?? '')),
             'email'        => $client->email ?? '',
-            'amount'       => $this->amountInBdt((float) ($params['amount'] ?? 0), (string) ($params['currency'] ?? '')),
+            'phone'        => $client->phone ?? '',
+            'amount'       => number_format((float) ($params['amount'] ?? 0), 2, '.', ''),
+            'currency'     => (string) ($params['currency'] ?? ''),
             'metadata'     => ['checkout_id' => $checkout_id],
             'redirect_url' => $return_url,
             'return_type'  => 'GET',
@@ -119,9 +112,7 @@ class UddoktaPay extends PaymentGatewayModule
             ];
         }
 
-        $expected = $this->amountInBdt($this->checkout_total(), (string) $this->cid_convert_code($this->checkout_currency()));
-
-        if ((float) ($payment['amount'] ?? 0) + 0.01 < $expected) {
+        if ((float) ($payment['amount'] ?? 0) + 0.01 < round($this->checkout_total(), 2)) {
             return ['status' => 'error', 'checkout_id' => $checkout_id, 'message' => $this->lang['error-amount'] ?? 'Paid amount does not match.'];
         }
 
@@ -135,15 +126,6 @@ class UddoktaPay extends PaymentGatewayModule
                 'Sender Number'  => (string) ($payment['sender_number'] ?? ''),
             ]),
         ];
-    }
-
-    private function amountInBdt(float $amount, string $currency): float
-    {
-        if (strtoupper($currency) === self::SETTLEMENT_CURRENCY) {
-            return round($amount, 2);
-        }
-
-        return round($amount * (float) ($this->config['settings']['exchange_rate'] ?? 1), 2);
     }
 
     private function apiKey(): string
